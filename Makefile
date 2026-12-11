@@ -1,7 +1,7 @@
 .PHONY: install game compile-game api test coverage lint format serve local-serve release game-skip-menu
 
 install:
-	uv sync --all-packages --all-groups
+	uv sync --project apps/game --all-groups
 
 game:
 	uv run --project apps/game python -m elemental_game.main
@@ -19,19 +19,24 @@ compile-game:
 	uv run --project apps/game --with pyinstaller pyinstaller --noconfirm --clean --onefile --windowed --name ElementalKeep --icon apps/game/src/elemental_game/assets/icon.ico --paths apps/game/src --collect-all elemental_game apps/game/src/elemental_game/main.py
 
 api:
-	uv run --project services/api uvicorn elemental_api.main:app --reload --host 0.0.0.0 --port 8000
+	cargo run --manifest-path services/api/Cargo.toml
 
 test:
-	uv run pytest
+	uv run --project apps/game pytest -c apps/game/pyproject.toml tests
+	cargo test --manifest-path services/api/Cargo.toml
 
 coverage:
-	uv run pytest --cov=elemental_game --cov=elemental_api --cov-report=term-missing
+	uv run --project apps/game pytest -c apps/game/pyproject.toml tests --cov=elemental_game --cov-report=term-missing
+	cargo test --manifest-path services/api/Cargo.toml
 
 lint:
-	uv run ruff check .
+	uv run --project apps/game ruff check apps/game tests
+	cargo fmt --manifest-path services/api/Cargo.toml --check
+	cargo clippy --manifest-path services/api/Cargo.toml --all-targets -- -D warnings
 
 format:
-	uv run ruff format .
+	uv run --project apps/game ruff format apps/game tests
+	cargo fmt --manifest-path services/api/Cargo.toml
 
 serve:
 	docker compose up -d --build

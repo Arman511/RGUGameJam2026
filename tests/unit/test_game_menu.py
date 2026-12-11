@@ -329,6 +329,123 @@ def test_settings_api_input_accepts_text_without_triggering_gameplay_actions() -
     assert app.hints_enabled
 
 
+def test_input_field_replaces_a_keyboard_selection() -> None:
+    field = menus.InputField(
+        pygame.Rect(250, 205, 300, 44),
+        placeholder="Username",
+        max_length=32,
+    )
+    field.value = "alice"
+    field.cursor = len(field.value)
+    field.focused = True
+
+    field.handle_event(
+        pygame.event.Event(
+            pygame.KEYDOWN,
+            {"key": pygame.K_LEFT, "mod": pygame.KMOD_SHIFT},
+        )
+    )
+    field.handle_event(
+        pygame.event.Event(
+            pygame.KEYDOWN,
+            {"key": pygame.K_z, "unicode": "Z"},
+        )
+    )
+
+    assert field.value == "alicZ"
+    assert field.cursor == len(field.value)
+    assert field.selection is None
+
+
+def test_input_field_copies_and_pastes_selection(monkeypatch) -> None:
+    field = menus.InputField(
+        pygame.Rect(250, 205, 300, 44),
+        placeholder="Username",
+        max_length=32,
+    )
+    field.value = "alice"
+    field.focused = True
+    field.selection_anchor = 0
+    field.cursor = 3
+    clipboard = ""
+
+    def write_clipboard(value: str) -> bool:
+        nonlocal clipboard
+        clipboard = value
+        return True
+
+    monkeypatch.setattr(field, "_clipboard_write", write_clipboard)
+    monkeypatch.setattr(field, "_clipboard_read", lambda: "password")
+
+    field.handle_event(
+        pygame.event.Event(
+            pygame.KEYDOWN,
+            {"key": pygame.K_c, "mod": pygame.KMOD_CTRL},
+        )
+    )
+    assert clipboard == "ali"
+
+    field.handle_event(
+        pygame.event.Event(
+            pygame.KEYDOWN,
+            {"key": pygame.K_v, "mod": pygame.KMOD_CTRL},
+        )
+    )
+    assert field.value == "passwordce"
+    assert field.cursor == len("password")
+
+
+def test_input_field_ctrl_a_and_backspace_clear_value() -> None:
+    field = menus.InputField(
+        pygame.Rect(250, 205, 300, 44),
+        placeholder="Password",
+        max_length=128,
+        secret=True,
+    )
+    field.value = "secret-value"
+    field.focused = True
+
+    field.handle_event(
+        pygame.event.Event(
+            pygame.KEYDOWN,
+            {"key": pygame.K_a, "mod": pygame.KMOD_CTRL},
+        )
+    )
+    field.handle_event(pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_BACKSPACE}))
+
+    assert field.value == ""
+    assert field.cursor == 0
+
+
+def test_input_repeat_remains_enabled_when_focus_moves_between_fields(monkeypatch) -> None:
+    first = menus.InputField(
+        pygame.Rect(250, 205, 300, 44),
+        placeholder="Username",
+        max_length=32,
+    )
+    second = menus.InputField(
+        pygame.Rect(250, 265, 300, 44),
+        placeholder="Password",
+        max_length=128,
+    )
+    repeat_calls: list[tuple[int, int]] = []
+    monkeypatch.setattr(pygame, "get_init", lambda: True)
+    monkeypatch.setattr(
+        pygame.key,
+        "set_repeat",
+        lambda delay=0, interval=0: repeat_calls.append((delay, interval)),
+    )
+
+    first.focused = True
+    second.focused = True
+    first.focused = False
+
+    assert repeat_calls[-1] == (350, 35)
+
+    second.focused = False
+    assert repeat_calls[-1] == (0, 0)
+
+
 def test_settings_player_selector_is_aligned_and_separated_from_clear_button() -> None:
     assert menus.PLAYER_PREVIOUS_BUTTON.centery == menus.PLAYER_SELECT_PANEL.centery
     assert menus.PLAYER_NEXT_BUTTON.centery == menus.PLAYER_SELECT_PANEL.centery
