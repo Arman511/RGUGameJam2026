@@ -212,6 +212,61 @@ async fn validation_auth_and_pages_are_preserved() {
 }
 
 #[tokio::test]
+async fn api_docs_are_registered_only_when_enabled() {
+    let temp = TempDir::new().unwrap();
+    let mut enabled_config = config(&temp);
+    enabled_config.docs_enabled = true;
+    let app = build_app(enabled_config).await.unwrap();
+
+    let docs = app
+        .clone()
+        .oneshot(Request::builder().uri("/docs").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(docs.status(), StatusCode::OK);
+
+    let redoc = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/redoc")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(redoc.status(), StatusCode::OK);
+
+    let openapi = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/openapi.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(openapi.status(), StatusCode::OK);
+    assert_eq!(
+        openapi.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    let document: Value =
+        serde_json::from_slice(&to_bytes(openapi.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(document["openapi"], "3.1.0");
+    assert!(document["paths"]["/api/v1/auth/login"].is_object());
+
+    let temp = TempDir::new().unwrap();
+    let app = build_app(config(&temp)).await.unwrap();
+    let docs = app
+        .oneshot(Request::builder().uri("/docs").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(docs.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn registration_accepts_unicode_decimal_digits() {
     let temp = TempDir::new().unwrap();
     let app = build_app(config(&temp)).await.unwrap();

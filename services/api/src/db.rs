@@ -22,9 +22,14 @@ pub async fn initialize(config: &Config) -> Result<SqlitePool, sqlx::Error> {
     .journal_mode(SqliteJournalMode::Wal)
     .busy_timeout(std::time::Duration::from_secs(5));
 
-    let max_connections = if config.database_path == Path::new(":memory:") { 1 } else { 8 };
+    let max_connections = if config.database_path == Path::new(":memory:") {
+        1
+    } else {
+        8
+    };
     let pool = SqlitePoolOptions::new()
         .max_connections(max_connections)
+        .connect_with(options)
         .await?;
     migrate(&pool).await?;
     Ok(pool)

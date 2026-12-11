@@ -1,0 +1,501 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Elemental Keep API",
+    "version": "1.0.0",
+    "description": "Authentication, leaderboard, game release, and multiplayer services for Elemental Keep."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "tags": [
+    { "name": "Service" },
+    { "name": "Authentication" },
+    { "name": "Leaderboard" },
+    { "name": "Administration" },
+    { "name": "Multiplayer" }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["Service"],
+        "summary": "Check service health",
+        "responses": {
+          "200": {
+            "description": "The service is running",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HealthResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/version": {
+      "get": {
+        "tags": ["Service"],
+        "summary": "Get the latest game release",
+        "responses": {
+          "200": {
+            "description": "Latest stable game release",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ReleaseResponse" }
+              }
+            }
+          },
+          "502": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": ["Authentication"],
+        "summary": "Register an account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account created",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RegisterResponse" }
+              }
+            }
+          },
+          "409": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["Authentication"],
+        "summary": "Log in and create an access token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/AuthResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": ["Authentication"],
+        "summary": "Get the current user",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Current user",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/User" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": ["Authentication"],
+        "summary": "Revoke the current access token",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "Logged out",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/auth/logout_all": {
+      "post": {
+        "tags": ["Authentication"],
+        "summary": "Revoke all access tokens for the current user",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": {
+            "description": "All sessions logged out",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/scores": {
+      "post": {
+        "tags": ["Leaderboard"],
+        "summary": "Submit a run",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RunSubmit" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Run submitted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RunSubmittedResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/leaderboard": {
+      "get": {
+        "tags": ["Leaderboard"],
+        "summary": "List leaderboard runs",
+        "parameters": [
+          { "$ref": "#/components/parameters/Limit" },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 0, "default": 0 }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": { "type": "string", "maxLength": 128, "default": "" }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["time_survived", "wave_number", "enemies_defeated", "username"],
+              "default": "time_survived"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["asc", "desc"], "default": "desc" }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["last_hour", "last_day", "last_week", "last_month", "last_year", "custom", "all_time"],
+              "default": "all_time"
+            }
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "schema": { "type": "string", "format": "date" }
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "schema": { "type": "string", "format": "date" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leaderboard page",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LeaderboardResponse" }
+              }
+            }
+          },
+          "422": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "tags": ["Administration"],
+        "summary": "List users",
+        "security": [{ "AdminToken": [] }],
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 0, "default": 0 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/User" }
+                }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/admin/users/{user_id}": {
+      "delete": {
+        "tags": ["Administration"],
+        "summary": "Delete a user and their data",
+        "security": [{ "AdminToken": [] }],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User deleted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/v1/matches/config": {
+      "get": {
+        "tags": ["Multiplayer"],
+        "summary": "Get multiplayer match configuration",
+        "responses": {
+          "200": {
+            "description": "Match configuration",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MatchConfigResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matches": {
+      "get": {
+        "tags": ["Multiplayer"],
+        "summary": "Connect to the multiplayer WebSocket",
+        "description": "Upgrade this endpoint to a WebSocket and send a host or join handshake.",
+        "responses": {
+          "101": { "description": "WebSocket connection established" },
+          "403": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "AdminToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Admin-Token"
+      }
+    },
+    "parameters": {
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 10 }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "API error",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "HealthResponse": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": { "type": "string", "example": "ok" }
+        }
+      },
+      "ReleaseResponse": {
+        "type": "object",
+        "required": ["version", "release_url"],
+        "properties": {
+          "version": { "type": "string" },
+          "release_url": { "type": "string", "format": "uri" }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["username", "password"],
+        "properties": {
+          "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 8,
+            "maxLength": 128,
+            "description": "Must include uppercase, lowercase, numeric, and symbol characters."
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["username", "password"],
+        "properties": {
+          "username": { "type": "string" },
+          "password": { "type": "string", "format": "password" }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": ["id", "username", "created_at"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "username": { "type": "string" },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "RegisterResponse": {
+        "type": "object",
+        "required": ["user", "message"],
+        "properties": {
+          "user": { "$ref": "#/components/schemas/User" },
+          "message": { "type": "string" }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "required": ["token", "user", "expires_at"],
+        "properties": {
+          "token": { "type": "string" },
+          "user": { "$ref": "#/components/schemas/User" },
+          "expires_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "MessageResponse": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": { "type": "string" }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["detail"],
+        "properties": {
+          "detail": { "type": "string" }
+        }
+      },
+      "RunSubmit": {
+        "type": "object",
+        "required": ["run_id", "time_survived", "wave_number", "enemies_defeated"],
+        "properties": {
+          "run_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "time_survived": { "type": "number", "minimum": 0, "maximum": 86400 },
+          "wave_number": { "type": "integer", "minimum": 0, "maximum": 1000 },
+          "enemies_defeated": { "type": "integer", "minimum": 0, "maximum": 100000 }
+        }
+      },
+      "RunSubmittedResponse": {
+        "type": "object",
+        "required": ["status", "run_id"],
+        "properties": {
+          "status": { "type": "string" },
+          "run_id": { "type": "string" }
+        }
+      },
+      "Run": {
+        "type": "object",
+        "required": ["run_id", "username", "time_survived", "wave_number", "enemies_defeated", "submitted_at"],
+        "properties": {
+          "run_id": { "type": "string" },
+          "username": { "type": "string" },
+          "time_survived": { "type": "number" },
+          "wave_number": { "type": "integer" },
+          "enemies_defeated": { "type": "integer" },
+          "submitted_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "LeaderboardResponse": {
+        "type": "object",
+        "required": ["scores", "total", "offset", "limit"],
+        "properties": {
+          "scores": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Run" }
+          },
+          "total": { "type": "integer" },
+          "offset": { "type": "integer" },
+          "limit": { "type": "integer" }
+        }
+      },
+      "MatchConfigResponse": {
+        "type": "object",
+        "required": ["join_timeout_seconds"],
+        "properties": {
+          "join_timeout_seconds": { "type": "number" }
+        }
+      }
+    }
+  }
+}

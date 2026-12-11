@@ -23,6 +23,7 @@ pub mod admin;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod docs;
 pub mod error;
 pub mod leaderboard;
 pub mod matches;
@@ -73,7 +74,7 @@ pub async fn build_app(config: Config) -> Result<Router, Box<dyn std::error::Err
         version_cache: Arc::new(Mutex::new(None)),
     };
 
-    let app = Router::new()
+    let mut app = Router::new()
         .route("/health", get(health))
         .route("/api/v1/version", get(game_version))
         .merge(pages::router())
@@ -81,15 +82,18 @@ pub async fn build_app(config: Config) -> Result<Router, Box<dyn std::error::Err
         .merge(admin::router())
         .merge(leaderboard::router())
         .merge(matches::router())
-        .nest_service("/static", ServeDir::new(config::static_dir()))
+        .nest_service("/static", ServeDir::new(config::static_dir()));
+
+    if config.docs_enabled {
+        app = app.merge(docs::router());
+    }
+
+    let app = app
         .layer(middleware::from_fn(log_api_requests))
         .layer(cors_layer())
         .layer(middleware::from_fn(catch_panics))
         .with_state(state);
 
-    if config.docs_enabled {
-        info!("Interactive docs disabled during Rust migration");
-    }
     Ok(app)
 }
 
