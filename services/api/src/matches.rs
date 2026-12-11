@@ -584,6 +584,7 @@ async fn multiplayer_socket(mut socket: WebSocket, matches: Arc<MatchManager>) {
                 .await
                 .is_err()
                 {
+                    matches.disconnect(Some(&code), Some("player1"), None).await;
                     return;
                 }
             } else {
