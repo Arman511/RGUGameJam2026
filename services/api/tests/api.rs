@@ -173,6 +173,35 @@ async fn validation_auth_and_pages_are_preserved() {
     assert!(html.contains("Hall of Keepers"));
     assert!(html.contains("http://testserver/"));
     assert!(html.contains("/static/js/leaderboard.js"));
+
+    let privacy_page = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/privacy")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(privacy_page.status(), StatusCode::OK);
+    let privacy_html = to_bytes(privacy_page.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&privacy_html).contains("Privacy policy"));
+
+    let removed_endpoint = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/v1/auth/account")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(removed_endpoint.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

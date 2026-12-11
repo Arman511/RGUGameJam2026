@@ -36,11 +36,21 @@ struct DownloadTemplate {
     icon_url: String,
 }
 
+#[derive(Template)]
+#[template(path = "privacy.html")]
+struct PrivacyTemplate {
+    page_title: &'static str,
+    page_description: &'static str,
+    canonical_url: String,
+    icon_url: String,
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(index))
         .route("/register", get(register))
         .route("/download", get(download))
+        .route("/privacy", get(privacy))
 }
 
 async fn index(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Html<String> {
@@ -68,6 +78,16 @@ async fn download(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Html<Str
     render(DownloadTemplate {
         page_title: "Download · Elemental Keep",
         page_description: "Download Elemental Keep and defend your garden from the elements.",
+        icon_url: format!("{}/static/icon.png", base_url(&headers)),
+        canonical_url,
+    })
+}
+
+async fn privacy(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Html<String> {
+    let canonical_url = canonical_url(&headers, &uri);
+    render(PrivacyTemplate {
+        page_title: "Privacy policy · Elemental Keep",
+        page_description: "Learn what information Elemental Keep processes and how to make a privacy request.",
         icon_url: format!("{}/static/icon.png", base_url(&headers)),
         canonical_url,
     })
