@@ -2,11 +2,13 @@
 
 ## Run the server
 
-From the repository root, install dependencies and start a development server:
+Rust API service built with Axum, Tokio, SQLx, and SQLite. It preserves the
+Elemental Keep game client's HTTP and WebSocket contracts.
+
+From the repository root:
 
 ```sh
-uv sync --all-packages --all-groups
-uv run --project services/api uvicorn elemental_api.main:app --reload --host 127.0.0.1 --port 8000
+cargo run --manifest-path services/api/Cargo.toml
 ```
 
 The API is available at `http://127.0.0.1:8000`; check that it is running at
@@ -30,10 +32,10 @@ the game client.
 
 ## API overview
 
-The API uses SQLAlchemy ORM models and Alembic migrations. On server startup,
-the API applies all pending migrations to the configured database.
+The API uses SQLx with a compatibility migration checked at startup. Current and
+legacy Python/Alembic SQLite databases are accepted.
 
-The root URL serves the live Jinja2 leaderboard, styled with Bootstrap. The
+The root URL serves the live compiled Askama leaderboard, styled with Bootstrap. The
 `/download` page directs players to the latest game release on GitHub, and the
 `/register` page lets players create an account using the registration API.
 CSS and JavaScript are served from `/static/`; the leaderboard refreshes scores
@@ -51,18 +53,10 @@ survive an API server restart.
 when a slot opens. `ELEMENTAL_MATCH_JOIN_TIMEOUT_SECONDS` controls how long a
 host room waits for player 2 before it expires (default 120 seconds).
 
-Set `ELEMENTAL_API_DB_PATH` to select the SQLite database file. To inspect or
-apply migrations manually from this directory:
-
-```sh
-uv run alembic current
-uv run alembic upgrade head
-uv run alembic history
-```
-
-Create a new schema change with `uv run alembic revision -m "describe change"`
-and edit the generated revision before deploying it. Never edit a migration
-that has already been applied; add a new revision instead.
+Set `ELEMENTAL_API_DB_PATH` to select the SQLite database file. Schema upgrades
+run automatically at startup. Existing Python/Alembic databases, including
+legacy score columns, are migrated in place without deleting users, tokens, or
+run records.
 
 New account passwords must be 8-128 characters and include an uppercase
 letter, a lowercase letter, a number, and a symbol. Existing accounts can
@@ -89,10 +83,8 @@ Custom ranges require both `start_date` and `end_date` in `YYYY-MM-DD` format;
 the end date cannot be in the future.
 
 Completed `/api/` requests and unhandled request errors are logged with the
-client IP address and `User-Agent` header. Behind a reverse proxy, the IP
-reflects the address Uvicorn accepts as the request client; configure trusted
-proxy forwarding in the deployment if logs should identify the originating
-player rather than the proxy.
+accepted client IP address and `User-Agent` header. Configure reverse-proxy
+forwarding at the deployment edge if originating client addresses are needed.
 
 Successful logins remove expired and revoked authentication tokens. Database
 indexes support token cleanup, per-user token lookups, and leaderboard ranking.

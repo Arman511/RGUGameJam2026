@@ -1,43 +1,38 @@
-FROM ghcr.io/astral-sh/uv:alpine AS uv
+FROM cgr.dev/chainguard/rust:latest-dev AS builder
 
-FROM python:3.12-alpine AS builder
+WORKDIR /home/nonroot/app
 
-COPY --from=uv /usr/local/bin/uv /usr/local/bin/uvx /bin/
+COPY services/api/Cargo.toml services/api/Cargo.lock ./
 
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    VIRTUAL_ENV=/app/.venv \
-    PATH="/app/.venv/bin:$PATH" \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+RUN mkdir -p src && printf 'fn main() {}\n' > src/main.rs
 
-WORKDIR /app
+RUN cargo build --release --bin elemental-api
 
-COPY services/api/pyproject.toml services/api/uv.lock ./
+RUN rm -rf src
 
-RUN uv sync --frozen --no-dev --no-install-project
+COPY --chown=nonroot:nonroot services/api/src ./src
+COPY services/api/templates ./templates
+COPY services/api/static ./static
 
-COPY services/api/src ./src
-COPY services/api/alembic.ini ./alembic.ini
+RUN touch src/main.rs && \
+    cargo build --release --locked --bin elemental-api
 
-RUN uv sync --frozen --no-dev
+FROM cgr.dev/chainguard/wolfi-base:latest
 
-FROM python:3.12-alpine AS runtime
+ENV ELEMENTAL_API_DISABLE_DOCS=1
 
-RUN apk add --no-cache openssl
+USER root
 
-ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH="/app/src" \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    ELEMENTAL_API_DISABLE_DOCS=1
+RUN apk add --no-cache su-exec && \
+    mkdir -p /data && \
+    chown -R 65532:65532 /data
 
 WORKDIR /app
 
-COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /app/src /app/src
-COPY --from=builder /app/alembic.ini /app/alembic.ini
+COPY --from=builder /home/nonroot/app/target/release/elemental-api /usr/bin/elemental-api
+COPY services/api/static /app/static
+COPY --chown=65532:65532 services/api/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 8000
 
-CMD ["uvicorn", "elemental_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

@@ -68,10 +68,9 @@ changed.
 - `apps/game/src/elemental_game/networking/attacks.py` owns attack costs and
   resource checks. Keep network coordination in the controller and attack
   rules in the networking/attack module.
-- The API service is separate from the Pygame client. The game connects to
-  `/api/v1/matches`; `services/api/src/elemental_api/matches.py` keeps active
-  rooms in memory and relays validated match messages. Account, leaderboard,
-  and HTTP route logic live under `services/api/src/elemental_api/`.
+- The Rust API service is separate from the Pygame client. The game connects
+  to `/api/v1/matches`; `services/api/src/` owns active rooms, validated match
+  messages, accounts, leaderboard queries, and HTTP routes.
 
 ### Compatibility and tests
 

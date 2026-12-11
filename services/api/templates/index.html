@@ -5,9 +5,9 @@
   {% include "seo.html" %}
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"
     integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
-  <link href="{{ url_for('static', path='css/leaderboard.css') }}" rel="stylesheet">
-  <script src="{{ url_for('static', path='js/theme.js') }}" defer></script>
-  <script src="{{ url_for('static', path='js/leaderboard.js') }}" defer></script>
+  <link href="/static/css/leaderboard.css" rel="stylesheet">
+  <script src="/static/js/theme.js" defer></script>
+  <script src="/static/js/leaderboard.js" defer></script>
 </head>
 
 <body>
@@ -15,7 +15,7 @@
     <header class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-5">
       <div class="brand d-flex align-items-center gap-2">
         <img class="brand-mark d-inline-grid place-items-center" aria-hidden="true"
-          src="{{ url_for('static', path='icon.png') }}" alt="Brand mark">
+          src="/static/icon.png" alt="Brand mark">
         <span class="fw-bold small letter-spaced">ELEMENTAL KEEP</span>
       </div>
       <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
