@@ -4,12 +4,28 @@ FROM python:3.12-alpine AS builder
 
 COPY --from=uv /usr/local/bin/uv /usr/local/bin/uvx /bin/
 
-ENV UV_COMPILE_BYTECODE=1 \
-    UV_LINK_MODE=copy \
-    VIRTUAL_ENV=/app/.venv \
-    PATH="/app/.venv/bin:$PATH" \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+RUN mkdir -p src && printf 'fn main() {}\n' > src/main.rs
+
+RUN cargo build --release --locked --bin elemental-api
+
+RUN rm -rf src
+
+COPY --chown=nonroot:nonroot services/api/src ./src
+COPY services/api/templates ./templates
+COPY services/api/static ./static
+
+RUN touch src/main.rs && \
+    cargo build --release --locked --bin elemental-api
+
+FROM cgr.dev/chainguard/wolfi-base:latest
+
+ENV ELEMENTAL_API_DISABLE_DOCS=1
+
+USER root
+
+RUN apk add --no-cache su-exec && \
+    mkdir -p /data && \
+    chown -R 65532:65532 /data
 
 WORKDIR /app
 

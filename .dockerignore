@@ -2,3 +2,5 @@
 !services/
 !services/api/
 !services/api/**
+services/api/target/
+services/api/.local/

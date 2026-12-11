@@ -23,6 +23,11 @@ the database in `./.local/elemental_api_data`. Stop it with Ctrl+C. The
 deployment-oriented `make serve` command uses `docker-compose.yml` and expects
 the external `zoraxy_proxy` Docker network to exist.
 
+Release builds compile the API on native AMD64 and ARM64 runners in parallel
+and publish a single multi-platform image. BuildKit stores architecture-specific
+dependency caches in the registry as `buildcache-amd64` and `buildcache-arm64`;
+the first build and builds after base image or dependency changes may take longer.
+
 To point a game client at this server, set its
 `ELEMENTAL_KEEP_API_BASE_URL` to the server's base URL (for example,
 `http://127.0.0.1:8000`). See the root [README](../../README.md) for configuring
