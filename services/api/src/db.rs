@@ -8,7 +8,7 @@ use sqlx::{
 use crate::config::Config;
 
 pub async fn initialize(config: &Config) -> Result<SqlitePool, sqlx::Error> {
-    config.ensure_database_parent()?;
+    config.ensure_database_parent().map_err(sqlx::Error::Io)?;
     let options = if config.database_path == Path::new(":memory:") {
         SqliteConnectOptions::new()
             .filename(":memory:")
