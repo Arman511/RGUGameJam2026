@@ -32,6 +32,8 @@ WORKDIR /app
 COPY --from=builder /home/nonroot/app/target/release/elemental-api /usr/bin/elemental-api
 COPY services/api/static /app/static
 COPY --chown=65532:65532 services/api/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh && \
+    chmod 755 /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 8000
 

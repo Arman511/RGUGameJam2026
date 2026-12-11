@@ -5,6 +5,7 @@ import platform
 import re
 import subprocess
 import webbrowser
+import weakref
 
 import pygame
 
@@ -125,6 +126,8 @@ def open_registration_page(base_url: str | None = None) -> bool:
 
 
 class InputField:
+    _instances: weakref.WeakSet[InputField] = weakref.WeakSet()
+
     def __init__(
         self,
         rect: pygame.Rect,
@@ -142,37 +145,251 @@ class InputField:
         self.scale = scale
         self.text_input = text_input
         self.value = ""
-        self.focused = False
+        self._focused = False
+        self._instances.add(self)
+        self.cursor = 0
+        self.selection_anchor: int | None = None
+        self._dragging_selection = False
+        self._font: pygame.font.Font | None = None
+        self._text_x = rect.x + round(12 * scale)
+        self._visible_start = 0
+        self._display_value = ""
+
+    @property
+    def focused(self) -> bool:
+        return self._focused
+
+    @focused.setter
+    def focused(self, value: bool) -> None:
+        self._focused = bool(value)
+        if pygame.get_init():
+            enabled = any(field.focused for field in self._instances)
+            pygame.key.set_repeat(350, 35) if enabled else pygame.key.set_repeat()
+
+    @property
+    def selection(self) -> tuple[int, int] | None:
+        if self.selection_anchor is None:
+            return None
+        start = min(self.selection_anchor, self.cursor)
+        end = max(self.selection_anchor, self.cursor)
+        return (start, end) if start != end else None
+
+    def _clamp_cursor(self) -> None:
+        self.cursor = max(0, min(len(self.value), self.cursor))
+        if self.selection_anchor is not None:
+            self.selection_anchor = max(
+                0, min(len(self.value), self.selection_anchor)
+            )
+
+    def _move_cursor(self, position: int, *, select: bool) -> None:
+        position = max(0, min(len(self.value), position))
+        if select:
+            if self.selection_anchor is None:
+                self.selection_anchor = self.cursor
+        else:
+            self.selection_anchor = None
+        self.cursor = position
+
+    def _delete_selection(self) -> bool:
+        selection = self.selection
+        if selection is None:
+            return False
+        start, end = selection
+        self.value = self.value[:start] + self.value[end:]
+        self.cursor = start
+        self.selection_anchor = None
+        return True
+
+    def _insert_text(self, text: str) -> None:
+        text = "".join(character for character in text if character.isprintable())
+        if not text:
+            return
+        selection = self.selection
+        if selection is not None:
+            start, end = selection
+            self.value = self.value[:start] + self.value[end:]
+            self.cursor = start
+        self.selection_anchor = None
+        available = self.max_length - len(self.value)
+        if available <= 0:
+            return
+        text = text[:available]
+        self.value = self.value[: self.cursor] + text + self.value[self.cursor :]
+        self.cursor += len(text)
+
+    def _clipboard_read(self) -> str | None:
+        try:
+            if not pygame.scrap.get_init():
+                pygame.scrap.init()
+            value = pygame.scrap.get(pygame.SCRAP_TEXT)
+        except pygame.error:
+            return None
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="replace").rstrip("\0")
+        return value
+
+    def _clipboard_write(self, value: str) -> bool:
+        try:
+            if not pygame.scrap.get_init():
+                pygame.scrap.init()
+            pygame.scrap.put(pygame.SCRAP_TEXT, value.encode("utf-8"))
+        except pygame.error:
+            return False
+        return True
+
+    def _index_at_x(self, x: int) -> int:
+        if self._font is None:
+            return len(self.value)
+        relative_x = x - self._text_x
+        start = self._visible_start
+        for index in range(start, len(self._display_value) + 1):
+            prefix = self._display_value[start:index]
+            if self._font.size(prefix)[0] >= relative_x:
+                if index == start:
+                    return start
+                previous_width = self._font.size(prefix[:-1])[0]
+                current_width = self._font.size(prefix)[0]
+                return (
+                    index - 1
+                    if relative_x - previous_width < current_width - relative_x
+                    else index
+                )
+        return len(self.value)
+
+    def _handle_keydown(self, event: pygame.event.Event) -> None:
+        self._clamp_cursor()
+        modifiers = int(getattr(event, "mod", 0))
+        shortcut = bool(modifiers & (pygame.KMOD_CTRL | pygame.KMOD_META))
+        select = bool(modifiers & pygame.KMOD_SHIFT)
+
+        if shortcut and event.key == pygame.K_a:
+            self.selection_anchor = 0
+            self.cursor = len(self.value)
+        elif shortcut and event.key == pygame.K_c:
+            selection = self.selection
+            if selection is not None:
+                start, end = selection
+                self._clipboard_write(self.value[start:end])
+        elif shortcut and event.key == pygame.K_x:
+            selection = self.selection
+            if selection is not None:
+                start, end = selection
+                if self._clipboard_write(self.value[start:end]):
+                    self._delete_selection()
+        elif shortcut and event.key == pygame.K_v:
+            text = self._clipboard_read()
+            if text is not None:
+                self._insert_text(text)
+        elif event.key == pygame.K_LEFT:
+            self._move_cursor(self.cursor - 1, select=select)
+        elif event.key == pygame.K_RIGHT:
+            self._move_cursor(self.cursor + 1, select=select)
+        elif event.key == pygame.K_HOME:
+            self._move_cursor(0, select=select)
+        elif event.key == pygame.K_END:
+            self._move_cursor(len(self.value), select=select)
+        elif event.key == pygame.K_BACKSPACE:
+            if not self._delete_selection() and self.cursor:
+                self.value = self.value[: self.cursor - 1] + self.value[self.cursor :]
+                self.cursor -= 1
+                self.selection_anchor = None
+        elif event.key == pygame.K_DELETE:
+            if not self._delete_selection() and self.cursor < len(self.value):
+                self.value = self.value[: self.cursor] + self.value[self.cursor + 1 :]
+                self.selection_anchor = None
+        elif (
+            not self.text_input
+            and not shortcut
+            and getattr(event, "unicode", "").isprintable()
+        ):
+            self._insert_text(event.unicode)
 
     def handle_event(self, event: pygame.event.Event) -> None:
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self.focused = self.rect.collidepoint(event.pos)
+            if self.focused:
+                self.cursor = self._index_at_x(event.pos[0])
+                self.selection_anchor = self.cursor
+                self._dragging_selection = True
+            else:
+                self.selection_anchor = None
+                self._dragging_selection = False
+        elif (
+            event.type == pygame.MOUSEMOTION
+            and self.focused
+            and self._dragging_selection
+            and getattr(event, "buttons", (0, 0, 0))[0]
+        ):
+            self.cursor = self._index_at_x(event.pos[0])
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            self._dragging_selection = False
         elif event.type == pygame.KEYDOWN and self.focused:
-            if event.key == pygame.K_BACKSPACE:
-                self.value = self.value[:-1]
-            elif (
-                not self.text_input
-                and getattr(event, "unicode", "").isprintable()
-                and len(self.value) < self.max_length
-            ):
-                self.value += event.unicode
+            self._handle_keydown(event)
         elif event.type == pygame.TEXTINPUT and self.focused and self.text_input:
-            text = "".join(
-                character for character in event.text if character.isprintable()
-            )
-            self.value = (self.value + text)[: self.max_length]
+            self._insert_text(event.text)
 
     def draw(self, surface: pygame.Surface, font: pygame.font.Font) -> None:
+        self._clamp_cursor()
+        self._font = font
         pygame.draw.rect(surface, (50, 50, 50), self.rect)
         border = (170, 210, 170) if self.focused else (130, 130, 130)
         pygame.draw.rect(surface, border, self.rect, max(1, round(2 * self.scale)))
-        value = "*" * len(self.value) if self.secret else self.value
-        label = value or self.placeholder
-        color = TEXT if value else MUTED_TEXT
-        surface.blit(
-            font.render(label, True, color),
-            (
-                self.rect.x + round(12 * self.scale),
-                self.rect.y + round(10 * self.scale),
-            ),
+        self._display_value = "*" * len(self.value) if self.secret else self.value
+        label = self._display_value or self.placeholder
+        color = TEXT if self._display_value else MUTED_TEXT
+        available_width = self.rect.width - round(24 * self.scale)
+        self._visible_start = 0
+        if self._display_value:
+            while (
+                self._visible_start < self.cursor
+                and font.size(
+                    self._display_value[self._visible_start : self.cursor]
+                )[0]
+                > available_width
+            ):
+                self._visible_start += 1
+        visible_label = (
+            label[self._visible_start :] if self._display_value else self.placeholder
         )
+        self._text_x = self.rect.x + round(12 * self.scale)
+        text_y = self.rect.y + (self.rect.height - font.get_linesize()) // 2
+        old_clip = surface.get_clip()
+        clip_rect = self.rect.inflate(
+            -round(24 * self.scale), -round(8 * self.scale)
+        )
+        clip_rect.x = self._text_x
+        surface.set_clip(clip_rect)
+
+        selection = self.selection
+        if selection is not None and self.focused and self._display_value:
+            start, end = selection
+            visible_start = max(start, self._visible_start)
+            visible_end = max(visible_start, end)
+            before_width = font.size(
+                self._display_value[self._visible_start : visible_start]
+            )[0]
+            selected_width = font.size(
+                self._display_value[visible_start:visible_end]
+            )[0]
+            selection_rect = pygame.Rect(
+                self._text_x + before_width,
+                text_y,
+                selected_width,
+                font.get_linesize(),
+            )
+            pygame.draw.rect(surface, (75, 115, 175), selection_rect)
+
+        rendered = font.render(visible_label, True, color)
+        surface.blit(rendered, (self._text_x, text_y))
+        if self.focused and pygame.time.get_ticks() % 1000 < 500:
+            cursor_x = self._text_x + font.size(
+                self._display_value[self._visible_start : self.cursor]
+            )[0]
+            pygame.draw.line(
+                surface,
+                TEXT,
+                (cursor_x, text_y),
+                (cursor_x, text_y + font.get_linesize()),
+                max(1, round(self.scale)),
+            )
+        surface.set_clip(old_clip)
