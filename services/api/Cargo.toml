@@ -2,7 +2,7 @@
 name = "elemental-api"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.87"
 description = "Rust API service for Elemental Keep"
 publish = false
 
@@ -27,6 +27,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "cors", "fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode_categories = "0.1"
 urlencoding = "2"
 
 [dev-dependencies]

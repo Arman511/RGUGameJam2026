@@ -85,39 +85,40 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 }
 
 async fn migrate_legacy_scores(pool: &SqlitePool) -> Result<(), sqlx::Error> {
-    let columns = score_columns(pool).await?;
+    let mut transaction = pool.begin().await?;
+    let columns = score_columns(&mut transaction).await?;
     if !columns.contains("time_survived") {
         sqlx::query("ALTER TABLE scores ADD COLUMN time_survived REAL NOT NULL DEFAULT 0")
-            .execute(pool)
+            .execute(&mut *transaction)
             .await?;
         if columns.contains("survival_time") {
             sqlx::query("UPDATE scores SET time_survived = survival_time")
-                .execute(pool)
+                .execute(&mut *transaction)
                 .await?;
         }
     }
 
-    let columns = score_columns(pool).await?;
+    let columns = score_columns(&mut transaction).await?;
     if !columns.contains("wave_number") {
         sqlx::query("ALTER TABLE scores ADD COLUMN wave_number INTEGER NOT NULL DEFAULT 0")
-            .execute(pool)
+            .execute(&mut *transaction)
             .await?;
         if columns.contains("final_wave") {
             sqlx::query("UPDATE scores SET wave_number = final_wave")
-                .execute(pool)
+                .execute(&mut *transaction)
                 .await?;
         }
     }
 
-    let columns = score_columns(pool).await?;
+    let columns = score_columns(&mut transaction).await?;
     if ["score", "survival_time", "final_wave", "is_casual"]
         .iter()
         .all(|column| !columns.contains(*column))
     {
+        transaction.commit().await?;
         return Ok(());
     }
 
-    let mut transaction = pool.begin().await?;
     sqlx::query(
         "CREATE TABLE scores_rust_rebuild (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -152,9 +153,11 @@ async fn migrate_legacy_scores(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-async fn score_columns(pool: &SqlitePool) -> Result<HashSet<String>, sqlx::Error> {
+async fn score_columns(
+    connection: &mut sqlx::SqliteConnection,
+) -> Result<HashSet<String>, sqlx::Error> {
     let rows = sqlx::query("PRAGMA table_info(scores)")
-        .fetch_all(pool)
+        .fetch_all(connection)
         .await?;
     Ok(rows
         .into_iter()
@@ -167,7 +170,7 @@ pub fn normalize_timestamp(value: String) -> String {
         .parse::<chrono::DateTime<chrono::Utc>>()
         .map(|timestamp| timestamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
         .unwrap_or_else(|_| {
-            chrono::NaiveDateTime::parse_from_str(&value, "%Y-%m-%d %H:%M:%S")
+            chrono::NaiveDateTime::parse_from_str(&value, "%Y-%m-%d %H:%M:%S%.f")
                 .map(|timestamp| {
                     chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
                         timestamp,
@@ -184,7 +187,7 @@ pub fn parse_timestamp(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
         .parse::<chrono::DateTime<chrono::Utc>>()
         .ok()
         .or_else(|| {
-            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
+            chrono::NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f")
                 .ok()
                 .map(|timestamp| {
                     chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(

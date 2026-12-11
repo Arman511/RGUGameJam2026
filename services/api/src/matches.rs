@@ -27,6 +27,7 @@ use tokio::{
 use crate::{AppState, models::MatchConfigResponse};
 
 const PROTOCOL_VERSION: i64 = 1;
+const OUTBOUND_QUEUE_CAPACITY: usize = 64;
 const ROOM_CODE_CHARACTERS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MATCH_ACTIONS: [&str; 4] = [
     "extra_enemies",
@@ -47,7 +48,14 @@ enum ServerEvent {
 struct Connection {
     id: u64,
     name: String,
-    sender: mpsc::UnboundedSender<ServerEvent>,
+    sender: mpsc::Sender<ServerEvent>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MessageOutcome {
+    Continue,
+    Leave,
+    MatchEnded,
 }
 
 #[derive(Debug)]
@@ -94,7 +102,7 @@ impl MatchManager {
     async fn host(
         self: &Arc<Self>,
         name: String,
-        sender: mpsc::UnboundedSender<ServerEvent>,
+        sender: mpsc::Sender<ServerEvent>,
     ) -> (u64, Option<String>, usize) {
         let connection = Connection {
             id: self.next_connection_id.fetch_add(1, Ordering::Relaxed),
@@ -122,19 +130,21 @@ impl MatchManager {
         state.queue.push_back(QueuedHost { connection });
         let position = state.queue.len();
         let queued = protocol("queued", json!({ "position": position }));
-        let _ = state
-            .queue
-            .back()
-            .expect("just queued host")
-            .connection
-            .sender
-            .send(ServerEvent::Protocol(queued));
+        try_send_regular(
+            &state
+                .queue
+                .back()
+                .expect("just queued host")
+                .connection
+                .sender,
+            ServerEvent::Protocol(queued),
+        );
         (connection_id, None, position)
     }
 
     async fn join(
         &self,
-        sender: mpsc::UnboundedSender<ServerEvent>,
+        sender: mpsc::Sender<ServerEvent>,
         code: &str,
         name: String,
     ) -> Result<u64, String> {
@@ -158,22 +168,28 @@ impl MatchManager {
         }
         let host = &room.host;
         let guest = room.guest.as_ref().expect("guest just inserted");
-        let _ = host.sender.send(ServerEvent::Protocol(protocol(
-            "match_started",
-            json!({
-                "room_code": room.code,
-                "player_id": "player1",
-                "opponent_name": guest.name,
-            }),
-        )));
-        let _ = guest.sender.send(ServerEvent::Protocol(protocol(
-            "match_started",
-            json!({
-                "room_code": room.code,
-                "player_id": "player2",
-                "opponent_name": host.name,
-            }),
-        )));
+        try_send_regular(
+            &host.sender,
+            ServerEvent::Protocol(protocol(
+                "match_started",
+                json!({
+                    "room_code": room.code,
+                    "player_id": "player1",
+                    "opponent_name": guest.name,
+                }),
+            )),
+        );
+        try_send_regular(
+            &guest.sender,
+            ServerEvent::Protocol(protocol(
+                "match_started",
+                json!({
+                    "room_code": room.code,
+                    "player_id": "player2",
+                    "opponent_name": host.name,
+                }),
+            )),
+        );
         Ok(connection_id)
     }
 
@@ -196,26 +212,41 @@ impl MatchManager {
         room_code: &str,
         player_id: &str,
         message: Value,
-    ) -> bool {
+    ) -> MessageOutcome {
         let Some(payload) = validate_message(&message) else {
             let _ = self
                 .send_error_to_player(room_code, player_id, "Invalid protocol message.")
                 .await;
-            return true;
+            return MessageOutcome::Continue;
         };
         let message_type = message
             .get("type")
             .and_then(Value::as_str)
             .expect("validated type");
         match message_type {
-            "action" => self.handle_action(room_code, player_id, payload).await,
-            "state_update" => self.handle_state(room_code, player_id, payload).await,
-            "match_ended" => self.handle_match_ended(room_code, player_id, payload).await,
-            "leave" => false,
+            "action" => {
+                self.handle_action(room_code, player_id, payload).await;
+                MessageOutcome::Continue
+            }
+            "state_update" => {
+                if self.handle_state(room_code, player_id, payload).await {
+                    MessageOutcome::Continue
+                } else {
+                    MessageOutcome::Leave
+                }
+            }
+            "match_ended" => {
+                if self.handle_match_ended(room_code, player_id, payload).await {
+                    MessageOutcome::Continue
+                } else {
+                    MessageOutcome::MatchEnded
+                }
+            }
+            "leave" => MessageOutcome::Leave,
             _ => {
                 self.send_error_to_player(room_code, player_id, "Unknown message type.")
                     .await;
-                true
+                MessageOutcome::Continue
             }
         }
     }
@@ -256,14 +287,17 @@ impl MatchManager {
             self.send_error_locked(room, player_id, "Your opponent is not connected.");
             return true;
         };
-        let _ = opponent.sender.send(ServerEvent::Protocol(protocol(
-            "opponent_action",
-            json!({ "action": action, "element": element }),
-        )));
-        let _ = player.sender.send(ServerEvent::Protocol(protocol(
-            "action_accepted",
-            json!({ "action": action }),
-        )));
+        try_send_regular(
+            &opponent.sender,
+            ServerEvent::Protocol(protocol(
+                "opponent_action",
+                json!({ "action": action, "element": element }),
+            )),
+        );
+        try_send_regular(
+            &player.sender,
+            ServerEvent::Protocol(protocol("action_accepted", json!({ "action": action }))),
+        );
         true
     }
 
@@ -282,10 +316,12 @@ impl MatchManager {
         let state = self.inner.lock().await;
         if let Some(room) = state.rooms.get(room_code) {
             if let Some((_, opponent)) = player_pair(room, player_id) {
-                let _ = opponent.sender.send(ServerEvent::Protocol(protocol(
-                    "opponent_state",
-                    json!({ "wave": wave }),
-                )));
+                if !try_send_regular(
+                    &opponent.sender,
+                    ServerEvent::Protocol(protocol("opponent_state", json!({ "wave": wave }))),
+                ) {
+                    return false;
+                }
             }
         }
         true
@@ -315,12 +351,12 @@ impl MatchManager {
                 "player2" => (room.guest.as_ref().unwrap_or(&room.host), Some(&room.host)),
                 _ => return true,
             };
-            let _ = loser.sender.send(ServerEvent::Protocol(protocol(
+            let _ = loser.sender.try_send(ServerEvent::Protocol(protocol(
                 "match_ended",
                 json!({ "result": "defeat" }),
             )));
             if let Some(winner) = winner {
-                let _ = winner.sender.send(ServerEvent::Protocol(protocol(
+                let _ = winner.sender.try_send(ServerEvent::Protocol(protocol(
                     "match_ended",
                     json!({ "result": "victory" }),
                 )));
@@ -344,10 +380,10 @@ impl MatchManager {
             room.guest.as_ref()
         };
         if let Some(connection) = connection {
-            let _ = connection.sender.send(ServerEvent::Protocol(protocol(
-                "error",
-                json!({ "message": detail }),
-            )));
+            try_send_regular(
+                &connection.sender,
+                ServerEvent::Protocol(protocol("error", json!({ "message": detail }))),
+            );
         }
     }
 
@@ -372,15 +408,31 @@ impl MatchManager {
                     Some(&room.host)
                 };
                 if let Some(opponent) = opponent {
-                    let _ = opponent.sender.send(ServerEvent::Protocol(protocol(
-                        "opponent_disconnected",
-                        json!({}),
-                    )));
+                    try_send_regular(
+                        &opponent.sender,
+                        ServerEvent::Protocol(protocol("opponent_disconnected", json!({}))),
+                    );
                 }
                 self.promote_queued().await;
             }
         } else if let Some(connection_id) = queued_connection_id {
-            self.cancel_queue(connection_id).await;
+            if self.cancel_queue(connection_id).await {
+                return;
+            }
+            let room = {
+                let mut state = self.inner.lock().await;
+                let code = state
+                    .rooms
+                    .values()
+                    .find_map(|room| (room.host.id == connection_id).then_some(room.code.clone()));
+                code.and_then(|code| state.rooms.remove(&code))
+            };
+            if let Some(room) = room {
+                if let Some(task) = room.expiry_task {
+                    task.abort();
+                }
+                self.promote_queued().await;
+            }
         }
     }
 
@@ -400,16 +452,9 @@ impl MatchManager {
                         expiry_task: None,
                     },
                 );
-                let _ = queued.connection.sender.send(ServerEvent::Promoted {
+                let _ = queued.connection.sender.try_send(ServerEvent::Promoted {
                     room_code: code.clone(),
                 });
-                let _ = queued
-                    .connection
-                    .sender
-                    .send(ServerEvent::Protocol(protocol(
-                        "room_created",
-                        json!({ "room_code": code, "player_id": "player1" }),
-                    )));
                 new_rooms.push(code);
             }
             send_queue_positions(&state.queue);
@@ -438,11 +483,14 @@ impl MatchManager {
                 }
             };
             if let Some(room) = room {
-                let _ = room.host.sender.send(ServerEvent::Protocol(protocol(
-                    "room_expired",
-                    json!({ "message": "Room expired. No player joined." }),
-                )));
-                let _ = room.host.sender.send(ServerEvent::Close(1000));
+                try_send_regular(
+                    &room.host.sender,
+                    ServerEvent::Protocol(protocol(
+                        "room_expired",
+                        json!({ "message": "Room expired. No player joined." }),
+                    )),
+                );
+                let _ = room.host.sender.try_send(ServerEvent::Close(1000));
                 manager.promote_queued().await;
             }
         });
@@ -488,7 +536,7 @@ async fn multiplayer_match(
 }
 
 async fn multiplayer_socket(mut socket: WebSocket, matches: Arc<MatchManager>) {
-    let (outbound_sender, mut outbound_receiver) = mpsc::unbounded_channel();
+    let (outbound_sender, mut outbound_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
     let mut queued_connection_id = None;
     let mut room_code = None;
     let mut player_id = None;
@@ -596,6 +644,9 @@ async fn multiplayer_socket(mut socket: WebSocket, matches: Arc<MatchManager>) {
                     }
                     continue;
                 }
+                if matches!(message, Message::Pong(_)) {
+                    continue;
+                }
                 let Some(message) = parse_text_message(message) else {
                     break;
                 };
@@ -612,20 +663,26 @@ async fn multiplayer_socket(mut socket: WebSocket, matches: Arc<MatchManager>) {
                 let (Some(code), Some(player)) = (room_code.as_deref(), player_id.as_deref()) else {
                     continue;
                 };
-                if !matches.handle_message(code, player, message).await {
-                    if let Ok(event) = outbound_receiver.try_recv() {
-                        match event {
-                            ServerEvent::Protocol(message) => {
-                                let _ = send_protocol(&mut socket, message).await;
+                let outcome = matches.handle_message(code, player, message).await;
+                if outcome != MessageOutcome::Continue {
+                    if outcome == MessageOutcome::MatchEnded {
+                        while let Ok(event) = outbound_receiver.try_recv() {
+                            match event {
+                                ServerEvent::Protocol(message) => {
+                                    let _ = send_protocol(&mut socket, message).await;
+                                }
+                                ServerEvent::Close(code) => {
+                                    let _ = socket.send(Message::Close(Some(CloseFrame {
+                                        code,
+                                        reason: "".into(),
+                                    }))).await;
+                                }
+                                ServerEvent::Promoted { .. } => {}
                             }
-                            ServerEvent::Close(code) => {
-                                let _ = socket.send(Message::Close(Some(CloseFrame {
-                                    code,
-                                    reason: "".into(),
-                                }))).await;
-                            }
-                            ServerEvent::Promoted { .. } => {}
                         }
+                    }
+                    if outcome == MessageOutcome::Leave {
+                        let _ = socket.close().await;
                     }
                     break;
                 }
@@ -641,9 +698,21 @@ async fn multiplayer_socket(mut socket: WebSocket, matches: Arc<MatchManager>) {
                         }
                     }
                     ServerEvent::Promoted { room_code: promoted_code } => {
-                        room_code = Some(promoted_code);
+                        room_code = Some(promoted_code.clone());
                         player_id = Some("player1".to_string());
                         queued_connection_id = None;
+                        if send_protocol(
+                            &mut socket,
+                            protocol(
+                                "room_created",
+                                json!({ "room_code": promoted_code, "player_id": "player1" }),
+                            ),
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
                     }
                     ServerEvent::Close(code) => {
                         let _ = socket.send(Message::Close(Some(CloseFrame {
@@ -712,11 +781,18 @@ fn player_pair<'a>(room: &'a Room, player_id: &str) -> Option<(&'a Connection, &
 
 fn send_queue_positions(queue: &VecDeque<QueuedHost>) {
     for (index, host) in queue.iter().enumerate() {
-        let _ = host.connection.sender.send(ServerEvent::Protocol(protocol(
-            "queue_status",
-            json!({ "position": index + 1 }),
-        )));
+        try_send_regular(
+            &host.connection.sender,
+            ServerEvent::Protocol(protocol("queue_status", json!({ "position": index + 1 }))),
+        );
     }
+}
+
+fn try_send_regular(sender: &mpsc::Sender<ServerEvent>, event: ServerEvent) -> bool {
+    if sender.capacity() <= 1 {
+        return false;
+    }
+    sender.try_send(event).is_ok()
 }
 
 fn create_room_code(rooms: &HashMap<String, Room>) -> String {
@@ -776,18 +852,19 @@ mod tests {
     #[tokio::test]
     async fn promotes_queued_host_after_match_ends() {
         let manager = Arc::new(MatchManager::new(1, 10.0));
-        let (first_sender, _first_receiver) = mpsc::unbounded_channel();
-        let (second_sender, mut second_receiver) = mpsc::unbounded_channel();
+        let (first_sender, _first_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
+        let (second_sender, mut second_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
         let (_, first_code, _) = manager.host("First".into(), first_sender).await;
         manager.host("Second".into(), second_sender).await;
-        assert!(
-            !manager
+        assert_eq!(
+            manager
             .handle_message(
                 first_code.as_deref().expect("room"),
                 "player1",
                 json!({ "version": 1, "type": "match_ended", "payload": { "result": "defeat" } }),
             )
-            .await
+            .await,
+            MessageOutcome::MatchEnded
         );
         let events: Vec<_> = [
             second_receiver.try_recv(),
@@ -803,5 +880,97 @@ mod tests {
                 .any(|event| matches!(event, ServerEvent::Promoted { .. }))
         );
         assert_eq!(manager.room_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn queued_connection_disconnect_cleans_up_promoted_room() {
+        let manager = Arc::new(MatchManager::new(1, 10.0));
+        let (first_sender, _first_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
+        let (second_sender, _second_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
+        let (_, first_code, _) = manager.host("First".into(), first_sender).await;
+        let (second_id, _, _) = manager.host("Second".into(), second_sender).await;
+
+        manager
+            .handle_message(
+                first_code.as_deref().expect("room"),
+                "player1",
+                json!({ "version": 1, "type": "match_ended", "payload": { "result": "defeat" } }),
+            )
+            .await;
+        manager.disconnect(None, None, Some(second_id)).await;
+
+        assert_eq!(manager.room_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn full_outbound_queue_rejects_state_flood() {
+        let manager = Arc::new(MatchManager::new(1, 10.0));
+        let (host_sender, _host_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
+        let (guest_sender, _guest_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
+        let (_, room_code, _) = manager.host("Host".into(), host_sender).await;
+        manager
+            .join(
+                guest_sender,
+                room_code.as_deref().expect("room"),
+                "Guest".into(),
+            )
+            .await
+            .unwrap();
+
+        let mut outcome = MessageOutcome::Continue;
+        for wave in 0..OUTBOUND_QUEUE_CAPACITY {
+            outcome = manager
+                .handle_message(
+                    room_code.as_deref().expect("room"),
+                    "player2",
+                    json!({ "version": 1, "type": "state_update", "payload": { "wave": wave } }),
+                )
+                .await;
+            if outcome == MessageOutcome::Leave {
+                break;
+            }
+        }
+        assert_eq!(outcome, MessageOutcome::Leave);
+    }
+
+    #[tokio::test]
+    async fn match_result_is_queued_after_pending_state_events() {
+        let manager = Arc::new(MatchManager::new(1, 10.0));
+        let (host_sender, mut host_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
+        let (guest_sender, _guest_receiver) = mpsc::channel(OUTBOUND_QUEUE_CAPACITY);
+        let (_, room_code, _) = manager.host("Host".into(), host_sender).await;
+        let room_code = room_code.expect("room");
+        manager
+            .join(guest_sender, &room_code, "Guest".into())
+            .await
+            .unwrap();
+        assert!(matches!(
+            host_receiver.try_recv().unwrap(),
+            ServerEvent::Protocol(_)
+        ));
+
+        manager
+            .handle_message(
+                &room_code,
+                "player2",
+                json!({ "version": 1, "type": "state_update", "payload": { "wave": 7 } }),
+            )
+            .await;
+        manager
+            .handle_message(
+                &room_code,
+                "player1",
+                json!({ "version": 1, "type": "match_ended", "payload": { "result": "defeat" } }),
+            )
+            .await;
+
+        let state = host_receiver.try_recv().unwrap();
+        let result = host_receiver.try_recv().unwrap();
+        assert!(
+            matches!(state, ServerEvent::Protocol(ref message) if message["type"] == "opponent_state")
+        );
+        assert!(
+            matches!(result, ServerEvent::Protocol(ref message) if message["type"] == "match_ended")
+        );
     }
 }

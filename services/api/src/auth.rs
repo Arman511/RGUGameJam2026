@@ -12,6 +12,7 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{Duration, SecondsFormat, Utc};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
+use unicode_categories::UnicodeCategories;
 
 use crate::{
     AppState,
@@ -257,7 +258,12 @@ fn validate_password(password: &str) -> ApiResult<()> {
             password.chars().any(char::is_lowercase),
             "a lowercase letter",
         ),
-        (password.chars().any(char::is_numeric), "a number"),
+        (
+            password
+                .chars()
+                .any(|character| character.is_number_decimal_digit()),
+            "a number",
+        ),
         (
             password
                 .chars()

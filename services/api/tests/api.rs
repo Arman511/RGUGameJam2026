@@ -137,7 +137,14 @@ async fn validation_auth_and_pages_are_preserved() {
     let temp = TempDir::new().unwrap();
     let app = build_app(config(&temp)).await.unwrap();
 
-    for password in ["lowercase1!", "UPPERCASE1!", "NoDigits!!", "NoSymbol123"] {
+    for password in [
+        "lowercase1!",
+        "UPPERCASE1!",
+        "NoDigits!!",
+        "NoSymbol123",
+        "NoDigit²!!",
+        "NoDigitⅣ!!",
+    ] {
         let (status, _) = json_request(
             &app,
             "POST",
@@ -202,6 +209,22 @@ async fn validation_auth_and_pages_are_preserved() {
         .await
         .unwrap();
     assert_eq!(removed_endpoint.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn registration_accepts_unicode_decimal_digits() {
+    let temp = TempDir::new().unwrap();
+    let app = build_app(config(&temp)).await.unwrap();
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/v1/auth/register",
+        None,
+        Some(json!({ "username": "unicode", "password": "S3cretPass٤!" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -305,6 +328,75 @@ async fn legacy_database_is_migrated_without_losing_runs() {
 }
 
 #[tokio::test]
+async fn interrupted_legacy_migration_rolls_back_added_columns() {
+    let temp = TempDir::new().unwrap();
+    let database_path = temp.path().join("interrupted.db");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&database_path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            normalized_username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE auth_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at TEXT NOT NULL,
+            revoked_at TEXT,
+            FOREIGN KEY(user_id) REFERENCES users(id)
+        );
+        CREATE TABLE scores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            run_id TEXT NOT NULL,
+            survival_time REAL NOT NULL,
+            final_wave INTEGER NOT NULL,
+            score INTEGER NOT NULL,
+            enemies_defeated INTEGER NOT NULL,
+            submitted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            is_casual INTEGER NOT NULL DEFAULT 1,
+            UNIQUE(user_id, run_id),
+            FOREIGN KEY(user_id) REFERENCES users(id)
+        );
+        CREATE TABLE scores_rust_rebuild (id INTEGER);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let mut legacy_config = config(&temp);
+    legacy_config.database_path = database_path.clone();
+    assert!(initialize(&legacy_config).await.is_err());
+
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&database_path))
+        .await
+        .unwrap();
+    let columns: Vec<String> = sqlx::query("PRAGMA table_info(scores)")
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.get("name"))
+        .collect();
+    assert!(!columns.iter().any(|name| name == "time_survived"));
+    assert!(!columns.iter().any(|name| name == "wave_number"));
+}
+
+#[tokio::test]
 async fn websocket_relays_actions_and_results() {
     let temp = Arc::new(TempDir::new().unwrap());
     let app = build_app(config(&temp)).await.unwrap();
@@ -366,6 +458,47 @@ async fn websocket_relays_actions_and_results() {
         "victory"
     );
     server.abort();
+}
+
+#[tokio::test]
+async fn websocket_ignores_pong_frames() {
+    let temp = Arc::new(TempDir::new().unwrap());
+    let app = build_app(config(&temp)).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let (mut host, _) = connect_async(format!("ws://{address}/api/v1/matches"))
+        .await
+        .unwrap();
+    send_json(
+        &mut host,
+        json!({ "version": 1, "type": "host", "payload": { "player_name": "Alice" } }),
+    )
+    .await;
+    let created = receive_json(&mut host).await;
+    host.send(Message::Pong("keepalive".into())).await.unwrap();
+    send_json(
+        &mut host,
+        json!({ "version": 1, "type": "leave", "payload": {} }),
+    )
+    .await;
+
+    assert_eq!(created["type"], "room_created");
+    let close = tokio::time::timeout(std::time::Duration::from_secs(2), host.next())
+        .await
+        .expect("server should process leave after pong");
+    assert!(close.is_none() || matches!(close, Some(Ok(Message::Close(_)))));
+    server.abort();
+}
+
+#[tokio::test]
+async fn parses_fractional_legacy_timestamp() {
+    let parsed = elemental_api::db::parse_timestamp("2027-10-24 10:00:00.123456");
+    assert!(parsed.is_some());
+    assert_eq!(parsed.unwrap().timestamp_subsec_micros(), 123456);
 }
 
 async fn send_json<S>(socket: &mut S, value: Value)

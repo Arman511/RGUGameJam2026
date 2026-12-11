@@ -98,12 +98,10 @@ async fn health() -> Json<serde_json::Value> {
 }
 
 async fn game_version(State(state): State<AppState>) -> Result<Json<ReleaseResponse>, ApiError> {
-    {
-        let cache = state.version_cache.lock().await;
-        if let Some((stored_at, release)) = cache.as_ref() {
-            if stored_at.elapsed() < VERSION_CACHE_TTL {
-                return Ok(Json(release.clone()));
-            }
+    let mut cache = state.version_cache.lock().await;
+    if let Some((stored_at, release)) = cache.as_ref() {
+        if stored_at.elapsed() < VERSION_CACHE_TTL {
+            return Ok(Json(release.clone()));
         }
     }
 
@@ -140,7 +138,7 @@ async fn game_version(State(state): State<AppState>) -> Result<Json<ReleaseRespo
         release_url: format!("{GAME_RELEASES_URL}/tag/{}", urlencoding::encode(&version)),
         version,
     };
-    *state.version_cache.lock().await = Some((std::time::Instant::now(), release.clone()));
+    *cache = Some((std::time::Instant::now(), release.clone()));
     Ok(Json(release))
 }
 
@@ -168,26 +166,13 @@ async fn log_api_requests(request: Request, next: Next) -> Response {
     let started_at = std::time::Instant::now();
     let method = request.method().clone();
     let path = request.uri().path().to_string();
-    let user_agent = request
-        .headers()
-        .get(header::USER_AGENT)
-        .and_then(|value| value.to_str().ok())
-        .map(sanitized_user_agent)
-        .unwrap_or_else(|| "unknown".to_string());
-    let client_ip = request
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map(|address| address.0.ip().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
     let response = next.run(request).await;
     info!(
-        "API request completed method={} path={} status={} duration_ms={:.2} client_ip={} user_agent={:?}",
+        "API request completed method={} path={} status={} duration_ms={:.2}",
         method,
         path,
         response.status().as_u16(),
         started_at.elapsed().as_secs_f64() * 1000.0,
-        client_ip,
-        user_agent
     );
     response
 }
@@ -200,23 +185,5 @@ async fn catch_panics(request: Request, next: Next) -> Response {
             Json(serde_json::json!({ "detail": "Internal server error" })),
         )
             .into_response(),
-    }
-}
-
-fn sanitized_user_agent(value: &str) -> String {
-    value
-        .chars()
-        .filter(|character| !character.is_control())
-        .take(256)
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sanitizes_request_user_agent() {
-        assert_eq!(sanitized_user_agent("Game/1\nbad"), "Game/1bad");
     }
 }
