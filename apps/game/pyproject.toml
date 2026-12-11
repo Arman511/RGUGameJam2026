@@ -1,4 +1,8 @@
 [project]
+name = "elemental-keep"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+description = "Desktop game for Elemental Keep"
 dependencies = [
   "pygame>=2.6.0; platform_machine != 'ARM64'",
   "pygame-ce>=2.5.8; platform_machine == 'ARM64'",
@@ -9,11 +13,23 @@ dependencies = [
   "websockets>=14.0",
   "python-dotenv>=1.2.4",
 ]
-description = "Desktop game for Elemental Keep"
-name = "elemental-game"
-requires-python = ">=3.12,<3.14"
-version = "0.1.0"
 
 [build-system]
 build-backend = "hatchling.build"
 requires = ["hatchling>=1.18.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/elemental_game"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.8.0",
+    "pyyaml>=6.0",
+    "lark>=1.1.5"
+]
+
+[tool.pytest.ini_options]
+testpaths = ["../../tests"]
+pythonpath = ["src"]

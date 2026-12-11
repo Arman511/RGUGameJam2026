@@ -48,7 +48,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: |
-            uv.lock
+            apps/game/uv.lock
             apps/game/pyproject.toml
 
       - name: Set up Python

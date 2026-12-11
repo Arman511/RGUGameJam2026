@@ -9,7 +9,6 @@ from .common import (
     CANCEL_CONFIRM_BUTTON,
     CLEAR_CONFIRM_BUTTON,
     CLEAR_LEADERBOARD_BUTTON,
-    MUTED_TEXT,
     SAVE_SETTINGS_BUTTON,
     SETTINGS_PANEL,
 )
@@ -249,28 +248,7 @@ class SettingsMenuMixin(MenuContext):
                 pygame.Rect(180, 245, 440, 42)
             )
             self._draw_title("API server", 180)
-            rect = self.api_base_url_input.rect
-            pygame.draw.rect(self.screen, (50, 50, 50), rect)
-            border = (
-                (170, 210, 170) if self.api_base_url_input.focused else (130, 130, 130)
-            )
-            pygame.draw.rect(
-                self.screen, border, rect, max(1, round(2 * self.layout.scale))
-            )
-            text = self.api_base_url_input.value or "https://example.com"
-            color = (245, 245, 245) if self.api_base_url_input.value else MUTED_TEXT
-            rendered = self.font.render(text, True, color)
-            available_width = rect.width - round(20 * self.layout.scale)
-            while text and rendered.get_width() > available_width:
-                text = text[1:]
-                rendered = self.font.render(text, True, color)
-            self.screen.blit(
-                rendered,
-                (
-                    rect.x + round(10 * self.layout.scale),
-                    rect.y + (rect.height - rendered.get_height()) // 2,
-                ),
-            )
+            self.api_base_url_input.draw(self.screen, self.font)
         elif modal_key == "music_volume":
             self._draw_title("Music volume", 180)
             self._draw_slider_with_label("music_volume", 190, 245, 440)

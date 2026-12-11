@@ -101,7 +101,7 @@ Install the project dependencies first with `uv sync --all-packages --all-groups
 Then start the API from the repository root:
 
 ```bash
-uv run --project services/api uvicorn elemental_api.main:app --reload --host 127.0.0.1 --port 8000
+cargo run --manifest-path services/api/Cargo.toml
 ```
 
 The API is then available at `http://127.0.0.1:8000`; its health check is
